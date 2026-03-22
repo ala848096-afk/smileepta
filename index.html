@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Шумомер с пороговой чертой</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+        body {
+            min-height: 100vh;
+            background: linear-gradient(135deg, #0f1724, #1e293b);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+        }
+        .card {
+            background: rgba(0,0,0,0.4);
+            backdrop-filter: blur(12px);
+            border-radius: 2rem;
+            padding: 2rem;
+            border: 1px solid rgba(255,255,255,0.2);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+            width: 90%;
+            max-width: 650px;
+        }
+        .row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 2rem;
+            flex-wrap: wrap;
+            margin-bottom: 1.5rem;
+        }
+        canvas {
+            width: 160px;
+            height: 160px;
+            display: block;
+        }
+        .meter-container {
+            position: relative;
+            width: 60px;
+            height: 180px;
+        }
+        .meter {
+            width: 100%;
+            height: 100%;
+            background: #1e2a3a;
+            border-radius: 30px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column-reverse;
+            box-shadow: inset 0 2px 6px #00000066;
+            position: relative;
+        }
+        .meter-fill {
+            width: 100%;
+            background: #2dd4bf;
+            transition: height 0.05s linear;
+            border-radius: 30px 30px 0 0;
+        }
+        .meter-fill.high { background: #f97316; }
+        .meter-fill.critical { background: #ef4444; }
+        .threshold-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: white;
+            box-shadow: 0 0 4px rgba(255,255,255,0.8);
+            pointer-events: none;
+            z-index: 2;
+            border-radius: 2px;
+        }
+        .warning {
+            background: #dc2626dd;
+            padding: 0.7rem 1rem;
+            border-radius: 60px;
+            color: white;
+            font-weight: bold;
+            font-size: 1rem;
+            text-align: center;
+            margin-top: 1rem;
+            transition: 0.2s;
+            border-left: 5px solid #ffd966;
+            border-right: 5px solid #ffd966;
+        }
+        .hidden {
+            opacity: 0;
+            visibility: hidden;
+            margin-top: 0.5rem;
+            padding: 0;
+        }
+        button {
+            background: #3b82f6;
+            border: none;
+            padding: 0.7rem 1.5rem;
+            font-size: 1rem;
+            font-weight: bold;
+            color: white;
+            border-radius: 40px;
+            cursor: pointer;
+            margin-top: 1rem;
+            transition: 0.2s;
+        }
+        button:hover { background: #2563eb; transform: scale(1.02); }
+        .slider-container {
+            margin-top: 1rem;
+            text-align: center;
+        }
+        input {
+            width: 100%;
+            margin: 0.5rem 0;
+            cursor: pointer;
+        }
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.8rem;
+            color: #aaa;
+            margin-top: 0.5rem;
+            font-family: monospace;
+        }
+        .status {
+            margin-top: 0.8rem;
+            font-size: 0.75rem;
+            color: #aaa;
+            text-align: center;
+        }
+        footer {
+            margin-top: 1rem;
+            font-size: 0.7rem;
+            color: #5b6e8c;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+<div class="card">
+    <div class="row">
+        <canvas id="face" width="400" height="400" style="width:160px;height:160px"></canvas>
+        <div class="meter-container">
+            <div class="meter">
+                <div class="meter-fill" id="meterFill" style="height:0%"></div>
+            </div>
+            <div id="thresholdLine" class="threshold-line"></div>
+        </div>
+    </div>
+    <div id="warningMsg" class="warning hidden">
+        ⚠️ Children, don't make noise, or the teacher will assign an essay for homework. ✍️
+    </div>
+
+    <div class="slider-container">
+        <label style="color:#ccc;">Чувствительность (порог):</label>
+        <input type="range" id="thresholdSlider" min="0" max="0.3" step="0.001" value="0.01">
+        <div class="stats">
+            <span>🔊 уровень шума: <span id="noiseValue">0.000</span></span>
+            <span>⚡ порог: <span id="thresholdValue">0.010</span></span>
+        </div>
+    </div>
+
+    <div style="display: flex; justify-content: center; gap: 1rem; flex-wrap: wrap;">
+        <button id="enableMic">🎤 ВКЛЮЧИТЬ МИКРОФОН</button>
+    </div>
+    <div class="status" id="statusText">🔴 микрофон отключён</div>
+    <footer>черта — уровень порога. превысил — смайлик злой и говорит</footer>
+</div>
+
+<script>
+    (function(){
+        // DOM
+        const canvas = document.getElementById('face');
+        const ctx = canvas.getContext('2d');
+        const meterFill = document.getElementById('meterFill');
+        const warningDiv = document.getElementById('warningMsg');
+        const enableBtn = document.getElementById('enableMic');
+        const statusSpan = document.getElementById('statusText');
+        const thresholdSlider = document.getElementById('thresholdSlider');
+        const thresholdSpan = document.getElementById('thresholdValue');
+        const noiseSpan = document.getElementById('noiseValue');
+        const thresholdLine = document.getElementById('thresholdLine');
+
+        canvas.width = 400;
+        canvas.height = 400;
+
+        let isAngry = false;
+        let currentVolume = 0;
+        let threshold = parseFloat(thresholdSlider.value);
+
+        // обновление позиции черты на колонне
+        function updateThresholdLine() {
+            const meterHeight = 180; // высота .meter в пикселях (css)
+            const percent = Math.min(100, Math.max(0, threshold * 100));
+            const lineY = meterHeight - (percent / 100) * meterHeight;
+            thresholdLine.style.top = lineY + 'px';
+            thresholdLine.style.bottom = 'auto';
+        }
+
+        thresholdSlider.addEventListener('input', () => {
+            threshold = parseFloat(thresholdSlider.value);
+            thresholdSpan.innerText = threshold.toFixed(3);
+            updateThresholdLine();
+            updateUI(currentVolume);
+        });
+
+        // голос
+        const SPEECH_TEXT = "Children, don't make noise, or the teacher will assign an essay for homework.";
+        let lastSpeech = 0;
+        let isSpeaking = false;
+
+        function speak() {
+            if (!window.speechSynthesis) return;
+            const now = Date.now();
+            if (now - lastSpeech < 2000) return;
+            if (isSpeaking) return;
+            const utter = new SpeechSynthesisUtterance(SPEECH_TEXT);
+            utter.lang = 'en-US';
+            utter.rate = 0.95;
+            utter.onstart = () => isSpeaking = true;
+            utter.onend = () => { isSpeaking = false; lastSpeech = Date.now(); };
+            utter.onerror = () => isSpeaking = false;
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(utter);
+            lastSpeech = now;
+        }
+
+        // рисование смайлика
+        function drawSmiley(angry) {
+            ctx.clearRect(0, 0, 400, 400);
+            const cx = 200, cy = 200, r = 160;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI*2);
+            if (!angry) {
+                const grad = ctx.createLinearGradient(120,120,280,280);
+                grad.addColorStop(0,'#FFE484');
+                grad.addColorStop(1,'#FFC107');
+                ctx.fillStyle = grad;
+            } else {
+                const grad = ctx.createLinearGradient(120,120,280,280);
+                grad.addColorStop(0,'#E63946');
+                grad.addColorStop(1,'#B91C1C');
+                ctx.fillStyle = grad;
+            }
+            ctx.fill();
+            ctx.strokeStyle = '#2D1B00';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            const eyeX = 60, eyeY = 140;
+            ctx.fillStyle = '#FFF';
+            ctx.beginPath();
+            ctx.arc(cx - eyeX, eyeY, 22, 0, Math.PI*2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(cx + eyeX, eyeY, 22, 0, Math.PI*2);
+            ctx.fill();
+
+            ctx.fillStyle = '#1F1A17';
+            ctx.beginPath();
+            ctx.arc(cx - eyeX + 4, eyeY+2, 12, 0, Math.PI*2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(cx + eyeX + 4, eyeY+2, 12, 0, Math.PI*2);
+            ctx.fill();
+
+            ctx.fillStyle = '#FFFFFFCC';
+            ctx.beginPath();
+            ctx.arc(cx - eyeX - 2, eyeY-4, 4, 0, Math.PI*2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(cx + eyeX - 2, eyeY-4, 4, 0, Math.PI*2);
+            ctx.fill();
+
+            if (!angry) {
+                ctx.beginPath();
+                ctx.moveTo(cx-88, eyeY-18);
+                ctx.quadraticCurveTo(cx-70, eyeY-38, cx-48, eyeY-20);
+                ctx.lineWidth = 12;
+                ctx.strokeStyle = '#3B2A1F';
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(cx+88, eyeY-18);
+                ctx.quadraticCurveTo(cx+70, eyeY-38, cx+48, eyeY-20);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(cx, cy+35, 70, 0.05, Math.PI-0.05);
+                ctx.lineWidth = 12;
+                ctx.strokeStyle = '#5C3E1F';
+                ctx.stroke();
+                ctx.fillStyle = '#FFAAAA88';
+                ctx.beginPath();
+                ctx.ellipse(cx-85, cy+30, 18, 12, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(cx+85, cy+30, 18, 12, 0, 0, Math.PI*2);
+                ctx.fill();
+            } else {
+                ctx.beginPath();
+                ctx.moveTo(cx-92, eyeY-24);
+                ctx.lineTo(cx-58, eyeY-12);
+                ctx.lineTo(cx-44, eyeY-18);
+                ctx.lineWidth = 13;
+                ctx.strokeStyle = '#2F2218';
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(cx+92, eyeY-24);
+                ctx.lineTo(cx+58, eyeY-12);
+                ctx.lineTo(cx+44, eyeY-18);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(cx-12, eyeY-14);
+                ctx.lineTo(cx, eyeY-4);
+                ctx.lineTo(cx+12, eyeY-14);
+                ctx.lineWidth = 8;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(cx, cy+58, 70, Math.PI+0.15, Math.PI*2-0.15, true);
+                ctx.lineWidth = 13;
+                ctx.strokeStyle = '#5C2E1A';
+                ctx.stroke();
+                ctx.fillStyle = '#F9F3E2';
+                ctx.beginPath();
+                ctx.moveTo(cx-20, cy+70);
+                ctx.lineTo(cx-4, cy+78);
+                ctx.lineTo(cx+4, cy+78);
+                ctx.lineTo(cx+20, cy+70);
+                ctx.fill();
+                ctx.fillStyle = '#AA2E1E';
+                ctx.beginPath();
+                ctx.moveTo(cx-32, cy+44);
+                ctx.lineTo(cx-18, cy+48);
+                ctx.lineTo(cx-24, cy+34);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(cx+32, cy+44);
+                ctx.lineTo(cx+18, cy+48);
+                ctx.lineTo(cx+24, cy+34);
+                ctx.fill();
+            }
+        }
+
+        function updateUI(vol) {
+            noiseSpan.innerText = vol.toFixed(3);
+            const noisy = vol >= threshold;
+            if (noisy !== isAngry) {
+                isAngry = noisy;
+                drawSmiley(isAngry);
+            }
+            if (noisy) {
+                warningDiv.classList.remove('hidden');
+                speak();
+            } else {
+                warningDiv.classList.add('hidden');
+            }
+            let percent = Math.min(100, vol * 100);
+            meterFill.style.height = percent + '%';
+            if (vol >= 0.5) {
+                meterFill.classList.add('critical');
+                meterFill.classList.remove('high');
+            } else if (vol >= 0.25) {
+                meterFill.classList.add('high');
+                meterFill.classList.remove('critical');
+            } else {
+                meterFill.classList.remove('high', 'critical');
+            }
+        }
+
+        // Аудио
+        let audioCtx = null;
+        let mediaStream = null;
+        let source = null;
+        let analyser = null;
+        let animId = null;
+        let isMicActive = false;
+
+        async function startMicrophone() {
+            if (isMicActive) return;
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaStream = stream;
+                statusSpan.innerText = '🎙️ микрофон активен — говорите';
+                statusSpan.style.color = '#b9f3b0';
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 256;
+                analyser.smoothingTimeConstant = 0.1;
+                source = audioCtx.createMediaStreamSource(stream);
+                source.connect(analyser);
+                if (audioCtx.state === 'suspended') await audioCtx.resume();
+                isMicActive = true;
+
+                function loop() {
+                    if (!analyser || !isMicActive) return;
+                    const data = new Uint8Array(analyser.frequencyBinCount);
+                    analyser.getByteFrequencyData(data);
+                    let sum = 0;
+                    for (let i = 0; i < data.length; i++) sum += data[i];
+                    let avg = sum / data.length;
+                    let raw = avg / 255;
+                    raw = Math.min(1.0, raw * 4.0);
+                    currentVolume = currentVolume * 0.6 + raw * 0.4;
+                    updateUI(currentVolume);
+                    animId = requestAnimationFrame(loop);
+                }
+                loop();
+            } catch (err) {
+                console.error(err);
+                statusSpan.innerText = '❌ ошибка доступа к микрофону';
+                statusSpan.style.color = '#ffaaaa';
+                isMicActive = false;
+            }
+        }
+
+        function stopMicrophone() {
+            if (animId) cancelAnimationFrame(animId);
+            if (source) source.disconnect();
+            if (analyser) analyser.disconnect();
+            if (audioCtx) audioCtx.close();
+            if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+            audioCtx = null;
+            source = null;
+            analyser = null;
+            mediaStream = null;
+            isMicActive = false;
+            currentVolume = 0;
+            updateUI(0);
+            drawSmiley(false);
+            statusSpan.innerText = '🔴 микрофон отключён';
+            statusSpan.style.color = '#aaa';
+        }
+
+        enableBtn.onclick = () => {
+            if (isMicActive) {
+                stopMicrophone();
+                enableBtn.innerText = '🎤 ВКЛЮЧИТЬ МИКРОФОН';
+            } else {
+                startMicrophone();
+                enableBtn.innerText = '🔇 ВЫКЛЮЧИТЬ МИКРОФОН';
+            }
+        };
+
+        // инициализация
+        drawSmiley(false);
+        updateUI(0);
+        thresholdSpan.innerText = threshold.toFixed(3);
+        updateThresholdLine();
+    })();
+</script>
+</body>
+</html>
